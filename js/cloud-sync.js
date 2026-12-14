@@ -384,7 +384,11 @@ function listen() {
         // A section edited here and not yet sent keeps this device's version; the
         // pending save sends it. Otherwise take the other device's change.
         if (local[key] === syncedCore[key]) {
-          applySection(key, json);
+          if (key === "budgets") {
+            APP.state.budgets = mergeBudgets(json, local[key], local[key]);
+          } else {
+            applySection(key, json);
+          }
           changed = true;
         }
 
@@ -393,6 +397,7 @@ function listen() {
 
       if (changed) {
         refreshApp();
+        reportRestored();
       } else if (!snapshot.metadata.hasPendingWrites) {
         saveBaseIfSettled();
       }
@@ -482,6 +487,68 @@ function localHasData() {
     (APP.state.debts || []).length > 0;
 }
 
+// Monthly plans merge month by month: a month edited on this device since the last sync
+// keeps this device's version, every other month comes from the cloud. A plan this
+// device only has as an empty placeholder never replaces a real one.
+function mergeBudgets(remoteJson, baseJson, localJson) {
+  function byMonth(json) {
+    const map = new Map();
+
+    try {
+      (JSON.parse(json || "[]") || []).forEach(function (budget) {
+        if (budget && budget.month) {
+          map.set(budget.month, budget);
+        }
+      });
+    } catch (error) {
+      // Unreadable: treat as empty.
+    }
+
+    return map;
+  }
+
+  function empty(budget) {
+    return !budget || (!(budget.items || []).some(function (item) {
+      return Number(item.dollarTarget) > 0;
+    }) && !Number(budget.expectedIncome));
+  }
+
+  const remote = byMonth(remoteJson);
+  const base = byMonth(baseJson);
+  const local = byMonth(localJson);
+
+  local.forEach(function (budget, month) {
+    const changedHere = JSON.stringify(budget) !== JSON.stringify(base.get(month));
+
+    if (changedHere && !(empty(budget) && remote.has(month))) {
+      remote.set(month, budget);
+    } else if (!empty(budget) && empty(remote.get(month))) {
+      // The cloud lost or emptied a plan this device still has (a device that hadn't
+      // caught up once saved over it). Keep this device's plan; it is sent back up.
+      remote.set(month, budget);
+      restoredMonths.push(month);
+    }
+  });
+
+  return Array.from(remote.values());
+}
+
+let restoredMonths = [];
+
+function reportRestored() {
+  if (!restoredMonths.length) {
+    return;
+  }
+
+  const names = restoredMonths.map(function (month) {
+    return APP.controller.monthName ? APP.controller.monthName(month) : month;
+  });
+
+  APP.store.log("success", "Restored monthly plan(s) from this device: " + names.join(", ") + ".");
+  APP.dom.toast("Restored your monthly plan for " + names.join(", ") + " from this device.", "success");
+  restoredMonths = [];
+}
+
 // Combines the cloud with this device's copy: whatever changed here since the last sync
 // (base) is kept, and everything else comes from the cloud.
 function mergeWithBase(remote, base) {
@@ -489,6 +556,11 @@ function mergeWithBase(remote, base) {
 
   SECTIONS.forEach(function (key) {
     const editedHere = local[key] !== undefined && local[key] !== base.core[key];
+
+    if (key === "budgets" && remote.core[key] !== undefined) {
+      APP.state.budgets = mergeBudgets(remote.core[key], base.core[key], local[key]);
+      return;
+    }
 
     if (!editedHere && remote.core[key] !== undefined) {
       applySection(key, remote.core[key]);
@@ -600,8 +672,15 @@ async function connect(user) {
 
   if (mode === "cloud" || mode === "legacy-merge") {
     const localTransactions = APP.state.transactions || [];
+    const localBudgets = linked ? JSON.stringify(APP.state.budgets || []) : "";
 
     Object.keys(remote.core).forEach(function (key) {
+      if (key === "budgets" && localBudgets) {
+        // Same account on this device: never let the cloud wipe a plan kept here.
+        APP.state.budgets = mergeBudgets(remote.core[key], localBudgets, localBudgets);
+        return;
+      }
+
       applySection(key, remote.core[key]);
     });
 
@@ -640,6 +719,7 @@ async function connect(user) {
   // Send any differences now rather than after the usual short delay.
   flush();
   listen();
+  reportRestored();
 
   if (mode === "upload") {
     APP.dom.toast("Your budget is now saved to the cloud and will sync across your devices.", "success");

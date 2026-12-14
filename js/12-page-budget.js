@@ -22,6 +22,24 @@
       APP.utils.money(activity.debt);
   };
 
+  // Viewing a month must not create its plan: an empty plan saved just by opening the page
+  // can reach the cloud before this device has caught up and replace the real one. A
+  // month's plan is stored the first time something in it is edited.
+  APP.pages.budget.keep = function (budget) {
+    if (APP.state.budgets.indexOf(budget) === -1) {
+      var stored = APP.model.budget(budget.month, false);
+
+      if (stored.id) {
+        return stored;
+      }
+
+      budget.id = APP.utils.id("budget");
+      APP.state.budgets.push(budget);
+    }
+
+    return budget;
+  };
+
   APP.pages.budget.copyPreviousMonth = function (budget, month) {
     var priorMonth = APP.pages.budget.previousMonth(month);
     var priorBudget = APP.model.budget(priorMonth, false);
@@ -40,6 +58,7 @@
       return;
     }
 
+    budget = APP.pages.budget.keep(budget);
     budget.expectedIncome = APP.utils.money(priorBudget.expectedIncome);
 
     budget.items = (priorBudget.items || []).map(function (item) {
@@ -187,7 +206,7 @@
     var root = APP.dom.refs.pages.budget;
     var view = APP.pages.budget.view;
     var month = APP.state.settings.selectedMonth;
-    var budget = APP.model.budget(month, true);
+    var budget = APP.model.budget(month, false);
     var activity = APP.analytics.categoryActivity(month);
     // The salary estimate for this month counts the paychecks that land in it.
     var monthPay = APP.analytics.salaryForMonth(month);
@@ -215,6 +234,7 @@
     var copyPrior = APP.ui.button("Copy prior month");
 
     useSalary.addEventListener("click", function () {
+      budget = APP.pages.budget.keep(budget);
       budget.expectedIncome = APP.utils.money(salary.netMonthly);
       APP.store.log("success", "Estimated net monthly salary copied to the monthly plan.");
       APP.controller.commit();
@@ -243,6 +263,7 @@
 
     expectedIncome.input.dataset.planFocus = "expectedIncome";
     expectedIncome.input.addEventListener("change", function () {
+      budget = APP.pages.budget.keep(budget);
       budget.expectedIncome = APP.utils.money(expectedIncome.input.value);
       APP.store.log("info", "Expected monthly income updated for " + month + ".");
       APP.pages.budget.commitKeepingFocus();
@@ -473,6 +494,7 @@
         var percentInput = input("percent", percent.toFixed(1), "0.1");
 
         function saveTarget(value, focusKey) {
+          budget = APP.pages.budget.keep(budget);
           var budgetItem = APP.model.budgetItem(budget, category.id);
 
           if (!budgetItem) {
