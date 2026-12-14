@@ -129,6 +129,20 @@
       APP.state.debts :
       [];
 
+    // Money moved between savings funds. A transfer changes both funds' balances and
+    // never counts as spending, saving or income.
+    APP.state.transfers = (Array.isArray(APP.state.transfers) ? APP.state.transfers : [])
+      .filter(function (transfer) {
+        return transfer && transfer.id && transfer.fromId && transfer.toId;
+      });
+
+    APP.state.transfers.forEach(function (transfer) {
+      transfer.amount = APP.utils.money(transfer.amount);
+      transfer.date = transfer.date || "";
+      transfer.month = transfer.month || String(transfer.date).slice(0, 7);
+      transfer.note = APP.utils.text(transfer.note);
+    });
+
     APP.state.debts.forEach(function (debt) {
       debt.name = APP.utils.text(debt.name);
 
@@ -538,7 +552,45 @@
       }
     });
 
+    (APP.state.transfers || []).forEach(function (transfer) {
+      if (transfer.month > throughMonth) {
+        return;
+      }
+
+      if (transfer.toId === categoryId) {
+        balance += APP.utils.money(transfer.amount);
+      }
+
+      if (transfer.fromId === categoryId) {
+        balance -= APP.utils.money(transfer.amount);
+      }
+    });
+
     return APP.utils.money(balance);
+  };
+
+  // Transfers into and out of a savings fund in one month.
+  APP.model.fundTransfers = function (categoryId, month) {
+    var result = { in: 0, out: 0, items: [] };
+
+    (APP.state.transfers || []).forEach(function (transfer) {
+      if (transfer.month !== month ||
+          (transfer.toId !== categoryId && transfer.fromId !== categoryId)) {
+        return;
+      }
+
+      result.items.push(transfer);
+
+      if (transfer.toId === categoryId) {
+        result.in += APP.utils.money(transfer.amount);
+      } else {
+        result.out += APP.utils.money(transfer.amount);
+      }
+    });
+
+    result.in = APP.utils.money(result.in);
+    result.out = APP.utils.money(result.out);
+    return result;
   };
 
   APP.model.debtPayments = function (debtId, afterDate, throughDate) {

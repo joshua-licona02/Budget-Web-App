@@ -331,7 +331,13 @@
           }, 0);
         })
       };
-    }).filter(Boolean);
+    }).filter(function (series) {
+      // An archived category (such as a temporary one that ended) only shows while the
+      // period still has activity for it.
+      return series && (!categoryMap[series.id].archived || series.values.some(function (value) {
+        return Math.abs(value) >= 0.005;
+      }));
+    });
   };
 
   // One series per category over arbitrary periods. keyField is "month" or "date";
@@ -2500,7 +2506,213 @@
     });
   };
 
+  // What went into savings funds next to what was spent out of them: totals, a chart over
+  // the period (or by fund for a single month) and a per-fund table.
+  APP.controller.renderSavingsInOut = function (root, key, visual, selectedMonth) {
+    var currentMonth = APP.utils.month(new Date());
+    var months = APP.controller.timelineMonths(visual.timelineMode, selectedMonth).filter(function (month) {
+      return month <= currentMonth || month === selectedMonth;
+    });
+    var savedKinds = ["savingsContribution", "freeMoneyContribution", "roundUpContribution"];
+    var funds = APP.state.categories.filter(function (category) {
+      return category.isSavingsFund &&
+        (visual.categoryScope !== "selected" || visual.categoryIds.indexOf(category.id) !== -1);
+    });
+    var byId = {};
+
+    if (!months.length) {
+      months = [selectedMonth];
+    }
+
+    funds.forEach(function (fund) {
+      byId[fund.id] = {
+        fund: fund,
+        saved: months.map(function () { return 0; }),
+        spent: months.map(function () { return 0; }),
+        moved: 0
+      };
+    });
+
+    APP.state.transactions.forEach(function (transaction) {
+      var row = byId[transaction.categoryId];
+      var index = months.indexOf(transaction.month);
+
+      if (!row || index === -1) {
+        return;
+      }
+
+      row.saved[index] += APP.model.amountFor(transaction, savedKinds);
+      row.spent[index] += APP.model.amountFor(transaction, ["savingsWithdrawal"]);
+    });
+
+    (APP.state.transfers || []).forEach(function (transfer) {
+      if (months.indexOf(transfer.month) === -1) {
+        return;
+      }
+
+      if (byId[transfer.toId]) {
+        byId[transfer.toId].moved += APP.utils.money(transfer.amount);
+      }
+
+      if (byId[transfer.fromId]) {
+        byId[transfer.fromId].moved -= APP.utils.money(transfer.amount);
+      }
+    });
+
+    function total(values) {
+      return values.reduce(function (sum, value) {
+        return sum + value;
+      }, 0);
+    }
+
+    var rows = Object.keys(byId).map(function (id) {
+      var row = byId[id];
+      row.savedTotal = total(row.saved);
+      row.spentTotal = total(row.spent);
+      return row;
+    }).filter(function (row) {
+      // Archived funds only show when they had activity in the period.
+      return !row.fund.archived || row.savedTotal || row.spentTotal || row.moved;
+    });
+
+    if (!rows.length) {
+      APP.charts.message(root, "Add savings funds in Savings & Goals to see what goes in and what comes out.");
+      return;
+    }
+
+    var saved = months.map(function (month, index) {
+      return total(rows.map(function (row) { return row.saved[index]; }));
+    });
+    var spent = months.map(function (month, index) {
+      return total(rows.map(function (row) { return row.spent[index]; }));
+    });
+    var savedSum = total(saved);
+    var spentSum = total(spent);
+    var net = savedSum - spentSum;
+
+    APP.dom.clear(root);
+
+    var wrap = APP.dom.el("div", "savings-inout");
+    var chartBox = APP.dom.el("div", "savings-inout-chart");
+
+    wrap.appendChild(APP.charts.statRow([
+      ["Saved", APP.utils.currency(savedSum), months.length > 1 ? months.length + " months" : ""],
+      ["Spent from savings", APP.utils.currency(spentSum),
+        savedSum > 0 ? Math.round(spentSum / savedSum * 100) + "% of what was saved" : ""],
+      ["Net change", (net > 0 ? "+" : net < 0 ? "−" : "") + APP.utils.currency(Math.abs(net)),
+        net >= 0 ? "Savings grew" : "Used more than saved"]
+    ]));
+    wrap.appendChild(chartBox);
+    root.appendChild(wrap);
+
+    var single = months.length === 1;
+    var active = rows.filter(function (row) {
+      return row.savedTotal || row.spentTotal;
+    });
+    var labels = single ?
+      active.map(function (row) { return row.fund.name; }) :
+      APP.controller.monthLabels(months);
+    var datasets = [
+      {
+        label: "Saved",
+        data: single ? active.map(function (row) { return row.savedTotal; }) : saved,
+        backgroundColor: APP.charts.flow.savings,
+        borderRadius: 4,
+        order: 1
+      },
+      {
+        label: "Spent from savings",
+        data: single ? active.map(function (row) { return row.spentTotal; }) : spent,
+        backgroundColor: APP.charts.flow.spending,
+        borderRadius: 4,
+        order: 1
+      }
+    ];
+
+    if (!single) {
+      datasets.push({
+        type: "line",
+        label: "Net",
+        data: saved.map(function (value, index) {
+          return value - spent[index];
+        }),
+        borderColor: APP.charts.totalColor,
+        backgroundColor: APP.charts.totalColor,
+        borderWidth: 2,
+        pointRadius: 3,
+        tension: 0,
+        fill: false,
+        order: 0
+      });
+    }
+
+    if (single && !active.length) {
+      chartBox.appendChild(APP.dom.el("p", "muted chart-empty", "Nothing saved or spent from savings this month yet."));
+    } else {
+      var options = APP.controller.chartOptions({ displayMode: "currency" }, false, false);
+      options.scales.y.beginAtZero = true;
+      chartBox.style.height = visual.height === "tall" ? "320px" : "220px";
+      APP.charts.chart(chartBox, key, {
+        type: "bar",
+        data: { labels: labels, datasets: datasets },
+        options: options
+      });
+    }
+
+    // Per-fund detail.
+    var hasMoves = rows.some(function (row) {
+      return Math.abs(row.moved) >= 0.005;
+    });
+    var tableWrap = APP.dom.el("div", "table-wrap breakdown-wrap");
+    var table = APP.dom.el("table", "data-table breakdown-table savings-inout-table");
+    var head = APP.dom.el("tr");
+    var body = APP.dom.el("tbody");
+    var lastMonth = months[months.length - 1];
+
+    ["Fund", "Saved", "Spent", hasMoves ? "Transfers" : null, "Balance"].filter(Boolean).forEach(function (label) {
+      head.appendChild(APP.dom.el("th", "", label));
+    });
+
+    rows.forEach(function (row) {
+      row.balance = APP.model.savingsBalance(row.fund.id, lastMonth);
+    });
+
+    // Funds with nothing in them and no activity would only add empty rows.
+    rows.filter(function (row) {
+      return row.savedTotal || row.spentTotal || Math.abs(row.moved) >= 0.005 || Math.abs(row.balance) >= 0.005;
+    }).sort(function (a, b) {
+      return (b.savedTotal + b.spentTotal) - (a.savedTotal + a.spentTotal) ||
+        a.fund.name.localeCompare(b.fund.name);
+    }).forEach(function (row) {
+      var tr = APP.dom.el("tr");
+
+      tr.appendChild(APP.dom.el("td", "breakdown-name", row.fund.name));
+      tr.appendChild(APP.dom.el("td", "breakdown-number" + (row.savedTotal ? " money-income" : " muted"),
+        APP.utils.currency(row.savedTotal)));
+      tr.appendChild(APP.dom.el("td", "breakdown-number" + (row.spentTotal ? " money-expense" : " muted"),
+        APP.utils.currency(row.spentTotal)));
+
+      if (hasMoves) {
+        tr.appendChild(APP.dom.el("td", "breakdown-number muted",
+          Math.abs(row.moved) < 0.005 ? "—" : (row.moved > 0 ? "+" : "−") + APP.utils.currency(Math.abs(row.moved))));
+      }
+
+      tr.appendChild(APP.dom.el("td", "breakdown-number", APP.utils.currency(row.balance)));
+      body.appendChild(tr);
+    });
+
+    var thead = APP.dom.el("thead");
+    thead.appendChild(head);
+    table.appendChild(thead);
+    table.appendChild(body);
+    tableWrap.appendChild(table);
+    wrap.appendChild(tableWrap);
+  };
+
   APP.controller.customRenderers = {
+    savings_saved_vs_spent: function (root, key, visual, month) {
+      APP.controller.renderSavingsInOut(root, key, visual, month);
+    },
     category_totals: function (root, key, visual, month) {
       APP.controller.renderCategoryTotals(root, visual, month);
     },
@@ -2542,6 +2754,7 @@
   // Which inline switches each custom visual responds to. Topics not listed here use the
   // chart-type defaults in createVisualControls.
   APP.controller.customControls = {
+    savings_saved_vs_spent: { scope: true },
     category_totals: { scope: true },
     debt_total_paydown: {},
     debt_balance_trend: { aggregation: true },
@@ -2560,6 +2773,7 @@
 
   // Custom visuals whose content is a list or grid that sizes itself.
   APP.controller.fitContentTopics = [
+    "savings_saved_vs_spent",
     "category_totals",
     "category_budget_status",
     "debt_payoff_timeline",
@@ -2885,10 +3099,13 @@
       "visual-category-modal"
     );
 
+    // Only the kinds of category this visual is about (funds for savings, and so on).
+    var fits = APP.pages.visuals.categoryFilter(savedVisual.topic);
+
     content.appendChild(APP.dom.el(
       "p",
       "muted",
-      "Select the categories to include in " +
+      "Select the " + fits.title + " to include in " +
       savedVisual.title + "."
     ));
 
@@ -2899,7 +3116,7 @@
 
     APP.state.categories
       .filter(function (category) {
-        return !category.archived;
+        return !category.archived && fits.test(category);
       })
       .sort(function (a, b) {
         return a.name.localeCompare(b.name);
@@ -3183,6 +3400,28 @@
     toolbarRoot.appendChild(controls);
   };
   APP.controller.dashboardCustomizeMode = false;
+
+  // Minimized visuals and the minimized summary are remembered on this device only.
+  APP.controller.isCollapsed = function (visualId) {
+    return (APP.state.settings.collapsedVisuals || []).indexOf(visualId) !== -1;
+  };
+
+  APP.controller.setCollapsed = function (visualIds, collapsed) {
+    var list = (APP.state.settings.collapsedVisuals || []).filter(function (id) {
+      return visualIds.indexOf(id) === -1;
+    });
+
+    if (collapsed) {
+      list = list.concat(visualIds);
+      visualIds.forEach(function (id) {
+        APP.charts.destroy(id);
+      });
+    }
+
+    APP.state.settings.collapsedVisuals = list;
+    APP.store.save();
+    APP.controller.renderDashboard();
+  };
 
   APP.controller.setDashboardTab = function (tabId) {
     APP.state.settings.activeDashboardTab = tabId;
@@ -3508,6 +3747,33 @@
       );
     });
 
+    // A header row that minimizes the summary cards to one line.
+    var summaryCollapsed = Boolean(APP.state.settings.summaryCollapsed);
+    var summaryHead = APP.dom.el("div", "summary-head");
+    var summaryText = APP.dom.el("div", "summary-head-text");
+    var summaryToggle = APP.ui.button(summaryCollapsed ? "Show summary" : "Minimize", "button-quiet summary-toggle");
+
+    summaryText.appendChild(APP.dom.el("strong", "", APP.controller.monthName(month)));
+
+    if (summaryCollapsed) {
+      summaryText.appendChild(APP.dom.el("span", "",
+        "Income " + APP.charts.compact(totals.income) +
+        " · Spent " + APP.charts.compact(totals.operating) +
+        " · Net " + (totals.netCashFlow < 0 ? "−" : "") + APP.charts.compact(Math.abs(totals.netCashFlow))));
+    }
+
+    summaryToggle.setAttribute("aria-expanded", summaryCollapsed ? "false" : "true");
+    summaryToggle.addEventListener("click", function () {
+      APP.state.settings.summaryCollapsed = !summaryCollapsed;
+      APP.store.save();
+      APP.controller.renderDashboard();
+    });
+
+    summaryHead.appendChild(summaryText);
+    summaryHead.appendChild(summaryToggle);
+    summaryRoot.insertBefore(summaryHead, summaryRoot.firstChild);
+    summaryRoot.classList.toggle("is-collapsed", summaryCollapsed);
+
     APP.pages.visuals.ensureTabs();
 
     var activeTab = APP.pages.visuals.activeTab();
@@ -3570,7 +3836,24 @@
       }
     }
 
+    var tabVisualIds = visuals.filter(function (visual) {
+      return visual.visible;
+    }).map(function (visual) {
+      return visual.id;
+    });
+    var allCollapsed = tabVisualIds.length > 0 && tabVisualIds.every(APP.controller.isCollapsed);
+    var collapseAll = APP.ui.button(allCollapsed ? "Expand all" : "Minimize all", "button-quiet dashboard-collapse-all");
+
+    collapseAll.title = allCollapsed ? "Show every visual on this tab" : "Shrink every visual on this tab to its title";
+    collapseAll.addEventListener("click", function () {
+      APP.controller.setCollapsed(tabVisualIds, !allCollapsed);
+    });
+
     toolbarRoot.appendChild(customize);
+
+    if (tabVisualIds.length > 1) {
+      toolbarRoot.appendChild(collapseAll);
+    }
 
     if (customizing) {
       toolbarRoot.appendChild(APP.controller.renderTabEditor(activeTab));
@@ -3790,11 +4073,34 @@
         cardActions.appendChild(remove);
       }
 
+      var collapsed = APP.controller.isCollapsed(visual.id);
+      var minimize = APP.ui.button(collapsed ? "+" : "−", "button-quiet visual-minimize");
+
+      minimize.title = collapsed ? "Expand" : "Minimize";
+      minimize.setAttribute("aria-label", (collapsed ? "Expand " : "Minimize ") + visual.title);
+      minimize.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      minimize.addEventListener("click", function () {
+        APP.controller.setCollapsed([visual.id], !collapsed);
+      });
+      cardActions.insertBefore(minimize, cardActions.firstChild);
+
       card.appendChild(APP.ui.panelHeader(
         visual.title,
         APP.pages.visuals.topicLabel(visual),
         cardActions
       ));
+
+      // A minimized visual shows only its title row; tapping the title expands it.
+      if (collapsed) {
+        card.classList.add("is-collapsed");
+        card.querySelector(".panel-heading, h2, h3").addEventListener("click", function (event) {
+          if (!event.target.closest("button, select, input")) {
+            APP.controller.setCollapsed([visual.id], false);
+          }
+        });
+        visualsRoot.appendChild(card);
+        return;
+      }
 
       APP.controller.createVisualControls(
         visual,

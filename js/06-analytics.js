@@ -176,6 +176,7 @@
 
       var deposits = APP.utils.money(values.contributions);
       var withdrawals = APP.utils.money(values.withdrawals);
+      var transfers = APP.model.fundTransfers(category.id, month);
       var remainingMonthly = Math.max(0, monthlyGoal - deposits);
 
       var balance = APP.model.savingsBalance(
@@ -198,6 +199,8 @@
         balance: balance,
         deposits: deposits,
         withdrawals: withdrawals,
+        transfersIn: transfers.in,
+        transfersOut: transfers.out,
         monthlyGoal: monthlyGoal,
         remainingMonthly: remainingMonthly,
         projectedMonthlyBalance:

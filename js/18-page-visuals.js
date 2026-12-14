@@ -35,6 +35,7 @@
         ["category_budget_status", "Budget vs. actual by category"],
         ["category_totals", "Savings and expenses per category (totals and averages)"],
         ["savings_contribution_vs_goal", "Savings contributions vs. monthly goal"],
+        ["savings_saved_vs_spent", "Savings: what was saved vs. spent"],
         ["debt_payoff_timeline", "Estimated payoff date by debt"],
         ["income_vs_outflow", "Income versus cash outflow"],
         ["monthly_totals", "Monthly totals"],
@@ -357,6 +358,31 @@
     if (ids.indexOf(settings.activeDashboardTab) === -1) {
       settings.activeDashboardTab = tabs[0].id;
     }
+
+    // One time: put the Saved vs. Spent visual on the savings tab of existing dashboards.
+    if (!settings.savingsInOutAdded && (settings.dashboardVisuals || []).length) {
+      var home = tabs.filter(function (tab) {
+        return tab.preset === "savings";
+      })[0] || tabs[0];
+      var has = settings.dashboardVisuals.some(function (visual) {
+        return visual.topic === "savings_saved_vs_spent";
+      });
+
+      if (!has) {
+        var added = APP.pages.visuals.recommendedVisuals("savings").filter(function (visual) {
+          return visual.topic === "savings_saved_vs_spent";
+        })[0];
+
+        added.tabId = home.id;
+        var firstOnTab = settings.dashboardVisuals.findIndex(function (visual) {
+          return visual.tabId === home.id;
+        });
+
+        settings.dashboardVisuals.splice(firstOnTab === -1 ? settings.dashboardVisuals.length : firstOnTab + 1, 0, added);
+      }
+
+      settings.savingsInOutAdded = true;
+    }
   };
 
   APP.pages.visuals.recommendedVisuals = function (preset) {
@@ -405,6 +431,7 @@
       ],
       savings: [
         visual("Savings Goals", "gauge", "savings_fund_rings", "current_balance", "wide"),
+        visual("Saved vs. Spent", "bar", "savings_saved_vs_spent", "rolling_6_months", "wide"),
         visual("Contributions vs. Goal", "bar", "savings_contribution_vs_goal", "selected_month", "normal"),
         visual("Savings Rate", "line", "savings_rate_trend", "rolling_12_months", "normal"),
         visual("Savings Balances", "line", "savings_balance_trend", "rolling_12_months", "wide", byCategory)
@@ -476,38 +503,158 @@
     });
   };
 
+  // Topic areas, so the editor can ask "what about?" before "which chart?".
+  APP.pages.visuals.areas = [
+    ["spending", "Spending"],
+    ["savings", "Savings"],
+    ["debt", "Debt"],
+    ["cashflow", "Income & cash flow"],
+    ["budget", "Budget"],
+    ["transactions", "Transactions"]
+  ];
+
+  APP.pages.visuals.areaOf = function (topic) {
+    var value = String(topic || "");
+
+    if (["monthly_spending_vs_budget", "monthly_budget_completion", "category_budget_status"]
+      .indexOf(value) !== -1) {
+      return "budget";
+    }
+
+    if (/debt/.test(value)) {
+      return "debt";
+    }
+
+    if (/savings/.test(value)) {
+      return "savings";
+    }
+
+    if (/^transaction_|daily_spending_frequency|category_transaction_patterns/.test(value)) {
+      return "transactions";
+    }
+
+    if (/income|outflow|cash_flow|monthly_totals|category_totals|selected_category/.test(value)) {
+      return "cashflow";
+    }
+
+    return "spending";
+  };
+
+  // Every topic once, with the chart types that can draw it, in profile order.
+  APP.pages.visuals.topicCatalog = function () {
+    var byTopic = {};
+    var order = [];
+
+    Object.keys(APP.pages.visuals.profiles).forEach(function (chartType) {
+      APP.pages.visuals.profiles[chartType].topics.forEach(function (item) {
+        if (!byTopic[item[0]]) {
+          byTopic[item[0]] = { id: item[0], label: item[1], area: APP.pages.visuals.areaOf(item[0]), chartTypes: [] };
+          order.push(item[0]);
+        }
+
+        byTopic[item[0]].chartTypes.push(chartType);
+      });
+    });
+
+    return order.map(function (id) {
+      return byTopic[id];
+    });
+  };
+
+  APP.pages.visuals.chartLabels = {
+    line: "Line graph",
+    bar: "Bar chart",
+    pie: "Pie chart",
+    doughnut: "Donut chart",
+    stackedBar: "Stacked bar chart",
+    area: "Area chart",
+    scatter: "Scatter plot",
+    heatmap: "Heatmap",
+    calendarHeatmap: "Calendar heatmap",
+    progress: "Progress bar",
+    gauge: "Gauge",
+    waterfall: "Waterfall chart",
+    sankey: "Sankey diagram"
+  };
+
+  // Which categories a topic can use: savings topics list funds, debt topics list debt
+  // categories, spending topics list spending categories, the rest list everything.
+  APP.pages.visuals.categoryFilter = function (topic) {
+    var area = APP.pages.visuals.areaOf(topic);
+
+    if (area === "savings") {
+      return { title: "savings funds", test: function (category) { return category.isSavingsFund; } };
+    }
+
+    if (area === "debt") {
+      return { title: "debt categories", test: function (category) { return category.isDebtCategory; } };
+    }
+
+    if (area === "spending" || area === "budget") {
+      return {
+        title: "spending categories",
+        test: function (category) { return !category.isSavingsFund; }
+      };
+    }
+
+    return { title: "categories", test: function () { return true; } };
+  };
+
   APP.pages.visuals.categoryChecklist = function (selectedIds) {
     var container = APP.dom.el("div", "category-checklist");
     var selected = selectedIds || [];
 
     container.appendChild(APP.ui.filterBox("Find a category…", function () {
-      return Array.prototype.slice.call(container.querySelectorAll(".category-option"));
+      return Array.prototype.slice.call(container.querySelectorAll(".category-option:not(.is-off)"));
     }));
 
     APP.state.categories
       .filter(function (category) {
         return !category.archived;
       })
+      .slice()
+      .sort(function (a, b) {
+        return a.name.localeCompare(b.name);
+      })
       .forEach(function (category) {
         var label = APP.dom.el("label", "category-option");
         var checkbox = APP.dom.el("input");
-        var text = category.name;
 
         checkbox.type = "checkbox";
         checkbox.value = category.id;
         checkbox.checked = selected.indexOf(category.id) !== -1;
 
         label.appendChild(checkbox);
-        label.appendChild(APP.dom.el("span", "", text));
+        label.appendChild(APP.dom.el("span", "", category.name));
         container.appendChild(label);
       });
 
     return container;
   };
 
+  // Shows only the checklist entries that fit the topic.
+  APP.pages.visuals.filterChecklist = function (checklist, topic) {
+    var filter = APP.pages.visuals.categoryFilter(topic);
+    var byId = APP.model.categories().byId;
+
+    Array.prototype.slice.call(checklist.querySelectorAll(".category-option")).forEach(function (label) {
+      var box = label.querySelector("input");
+      var fits = filter.test(byId[box.value] || {});
+
+      label.classList.toggle("is-off", !fits);
+      label.hidden = !fits;
+
+      if (!fits) {
+        box.checked = false;
+      }
+    });
+
+    return filter;
+  };
+
   APP.pages.visuals.checkedCategoryIds = function (checklist) {
     return Array.prototype.slice.call(
-      checklist.querySelectorAll("input[type='checkbox']:checked")
+      checklist.querySelectorAll(".category-option:not(.is-off) input[type='checkbox']:checked")
     ).map(function (checkbox) {
       return checkbox.value;
     });
@@ -520,11 +667,19 @@
 
     APP.pages.visuals.ensureTabs();
 
+    var activeTab = APP.pages.visuals.activeTab();
+    var presetArea = { spending: "spending", savings: "savings", debt: "debt", trends: "cashflow", overview: "budget" };
+    var catalog = APP.pages.visuals.topicCatalog();
+    var startArea = presetArea[activeTab.preset] || "spending";
+    var startTopic = catalog.filter(function (item) {
+      return item.area === startArea;
+    })[0];
+
     var visual = existing || {
-      tabId: APP.pages.visuals.activeTab().id,
-      title: "New Dashboard Visual",
-      chartType: "line",
-      topic: "income_trend",
+      tabId: activeTab.id,
+      title: startTopic ? startTopic.label : "New Dashboard Visual",
+      chartType: startTopic ? startTopic.chartTypes[0] : "line",
+      topic: startTopic ? startTopic.id : "income_trend",
       timelineMode: "rolling_6_months",
       categoryScope: "all",
       categoryIds: [],
@@ -534,117 +689,53 @@
       visible: true
     };
 
-    var form = APP.dom.el("form", "form-grid");
-    var chartOptions = Object.keys(APP.pages.visuals.profiles).map(function (key) {
-      return {
-        value: key,
-        label: APP.pages.visuals.profiles[key].topics ?
-          APP.pages.visuals.profiles[key].topics.length ?
-            key.replace(/([A-Z])/g, " $1") :
-            key :
-          key
-      };
+    var form = APP.dom.el("form", "form-grid visual-editor");
+    var area = APP.pages.visuals.areaOf(visual.topic);
+    // When you pick a different topic, the title follows it unless you've typed one.
+    var titleTouched = false;
+
+    var areaField = APP.dom.el("div", "form-field full");
+    var areaChips = APP.dom.el("div", "category-chips visual-area-chips");
+
+    areaField.appendChild(APP.dom.el("span", "", "About"));
+    areaField.appendChild(areaChips);
+
+    var topic = APP.ui.field("What would you like to see?", "topic", "select", visual.topic, { options: [], full: true });
+    var chartType = APP.ui.field("Chart type", "chartType", "select", visual.chartType, { options: [] });
+    var timeline = APP.ui.field("Time period", "timeline", "select", visual.timelineMode, { options: [] });
+    var topicHint = APP.dom.el("p", "field-hint full");
+
+    var scope = APP.ui.field("Categories", "scope", "select", visual.categoryScope, {
+      options: [
+        { value: "all", label: "All that apply" },
+        { value: "selected", label: "Only ones I pick" }
+      ]
     });
 
-    chartOptions = [
-      { value: "line", label: "Line graph" },
-      { value: "bar", label: "Bar chart" },
-      { value: "pie", label: "Pie chart" },
-      { value: "doughnut", label: "Donut chart" },
-      { value: "stackedBar", label: "Stacked bar chart" },
-      { value: "area", label: "Area chart" },
-      { value: "scatter", label: "Scatter plot" },
-      { value: "heatmap", label: "Heatmap" },
-      { value: "calendarHeatmap", label: "Calendar heatmap" },
-      { value: "progress", label: "Progress bar" },
-      { value: "gauge", label: "Gauge" },
-      { value: "waterfall", label: "Waterfall chart" },
-      { value: "sankey", label: "Sankey diagram" }
-    ];
-
-    var title = APP.ui.field(
-      "Visual title",
-      "title",
-      "text",
-      visual.title,
-      { required: true, full: true }
-    );
-
-    var chartType = APP.ui.field(
-      "Chart type",
-      "chartType",
-      "select",
-      visual.chartType,
-      { options: chartOptions }
-    );
-
-    var topic = APP.ui.field(
-      "What would you like to see?",
-      "topic",
-      "select",
-      visual.topic,
-      { options: [] }
-    );
-
-    var timeline = APP.ui.field(
-      "Timeline view",
-      "timeline",
-      "select",
-      visual.timelineMode,
-      { options: [] }
-    );
-
-    var scope = APP.ui.field(
-      "Category scope",
-      "scope",
-      "select",
-      visual.categoryScope,
-      {
-        options: [
-          { value: "all", label: "All relevant categories" },
-          { value: "selected", label: "Select categories" }
-        ]
-      }
-    );
-
-    var width = APP.ui.field(
-      "Dashboard width",
-      "width",
-      "select",
-      visual.width,
-      {
-        options: [
-          { value: "normal", label: "Standard width" },
-          { value: "wide", label: "Wide" }
-        ]
-      }
-    );
-
-    var color = APP.ui.field(
-      "Display color",
-      "color",
-      "color",
-      visual.color
-    );
-
-    var tab = APP.ui.field(
-      "Dashboard tab",
-      "tab",
-      "select",
-      visual.tabId,
-      {
-        options: APP.pages.visuals.tabs().map(function (item) {
-          return { value: item.id, label: item.name };
-        })
-      }
-    );
+    var title = APP.ui.field("Title", "title", "text", visual.title, { required: true, full: true });
+    var tab = APP.ui.field("Dashboard tab", "tab", "select", visual.tabId, {
+      options: APP.pages.visuals.tabs().map(function (item) {
+        return { value: item.id, label: item.name };
+      })
+    });
+    var width = APP.ui.field("Width", "width", "select", visual.width, {
+      options: [
+        { value: "normal", label: "Standard" },
+        { value: "wide", label: "Wide" }
+      ]
+    });
+    var color = APP.ui.field("Color", "color", "color", visual.color);
 
     var checklistLabel = APP.dom.el("div", "form-field full");
-    var checklistTitle = APP.dom.el("span", "", "Select categories");
+    var checklistTitle = APP.dom.el("span", "", "Pick categories");
     var checklist = APP.pages.visuals.categoryChecklist(visual.categoryIds);
 
     checklistLabel.appendChild(checklistTitle);
     checklistLabel.appendChild(checklist);
+
+    title.input.addEventListener("input", function () {
+      titleTouched = true;
+    });
 
     function replaceSelectOptions(field, options, selectedValue) {
       field.input.replaceChildren();
@@ -661,79 +752,122 @@
       }
     }
 
-        function updateConfigurationOptions(preserveCurrentSelection) {
+    function currentTopic() {
+      return catalog.filter(function (item) {
+        return item.id === topic.input.value;
+      })[0];
+    }
+
+    function paintAreas() {
+      areaChips.replaceChildren();
+
+      APP.pages.visuals.areas.forEach(function (item) {
+        var count = catalog.filter(function (entry) {
+          return entry.area === item[0];
+        }).length;
+        var chip = APP.dom.el("button", "category-chip" + (item[0] === area ? " active" : ""), item[1]);
+
+        if (!count) {
+          return;
+        }
+
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", item[0] === area ? "true" : "false");
+        chip.addEventListener("click", function () {
+          area = item[0];
+          paintAreas();
+          updateTopics();
+        });
+        areaChips.appendChild(chip);
+      });
+    }
+
+    function updateTopics(keep) {
+      var topics = catalog.filter(function (item) {
+        return item.area === area;
+      });
+      var wanted = keep ? visual.topic : topic.input.value;
+      var valid = topics.some(function (item) {
+        return item.id === wanted;
+      });
+
+      replaceSelectOptions(topic, topics.map(function (item) {
+        return { value: item.id, label: item.label };
+      }), valid ? wanted : topics[0].id);
+
+      updateChartTypes(keep);
+    }
+
+    function updateChartTypes(keep) {
+      var entry = currentTopic();
+      var wanted = keep ? visual.chartType : chartType.input.value;
+      var types = entry ? entry.chartTypes : ["line"];
+
+      replaceSelectOptions(chartType, types.map(function (type) {
+        return { value: type, label: APP.pages.visuals.chartLabels[type] || type };
+      }), types.indexOf(wanted) !== -1 ? wanted : types[0]);
+
+      chartType.root.hidden = types.length < 2;
+      topicHint.textContent = types.length < 2 ?
+        "Shown as a " + (APP.pages.visuals.chartLabels[types[0]] || types[0]).toLowerCase() + "." :
+        "";
+      topicHint.hidden = !topicHint.textContent;
+
+      if (!keep && !titleTouched && entry) {
+        title.input.value = entry.label;
+      }
+
+      updateTimelines(keep);
+    }
+
+    function updateTimelines(keep) {
       var profile = APP.pages.visuals.profiles[chartType.input.value];
-
-      var desiredTopic = preserveCurrentSelection ?
-        visual.topic :
-        topic.input.value;
-
-      var desiredTimeline = preserveCurrentSelection ?
-        visual.timelineMode :
-        timeline.input.value;
-
-      var topicValid = profile.topics.some(function (item) {
-        return item[0] === desiredTopic;
+      var wanted = keep ? visual.timelineMode : timeline.input.value;
+      var valid = profile.timelines.some(function (item) {
+        return item[0] === wanted;
       });
 
-      var timelineValid = profile.timelines.some(function (item) {
-        return item[0] === desiredTimeline;
-      });
-
-      replaceSelectOptions(
-        topic,
-        APP.pages.visuals.optionList(profile.topics),
-        topicValid ? desiredTopic : profile.topics[0][0]
-      );
-
-      replaceSelectOptions(
-        timeline,
-        APP.pages.visuals.optionList(profile.timelines),
-        timelineValid ? desiredTimeline : profile.timelines[0][0]
-      );
-
+      replaceSelectOptions(timeline, APP.pages.visuals.optionList(profile.timelines),
+        valid ? wanted : profile.timelines[0][0]);
+      timeline.root.hidden = profile.timelines.length < 2;
       updateCategoryFields();
     }
 
     function updateCategoryFields() {
       var mode = APP.pages.visuals.categoryMode(chartType.input.value, topic.input.value);
+      var filter = APP.pages.visuals.filterChecklist(checklist, topic.input.value);
+
+      scope.input.options[0].textContent = "All " + filter.title;
+      scope.input.options[1].textContent = "Only the " + filter.title + " I pick";
 
       if (mode === "none") {
-        scope.root.style.display = "none";
-        checklistLabel.style.display = "none";
+        scope.root.hidden = true;
+        checklistLabel.hidden = true;
       } else if (mode === "single") {
-        scope.root.style.display = "none";
-        checklistLabel.style.display = "";
-        checklistTitle.textContent =
-          "Select one category, savings fund, goal, or debt";
+        scope.root.hidden = true;
+        checklistLabel.hidden = false;
+        checklistTitle.textContent = "Pick one of your " + filter.title;
       } else {
-        scope.root.style.display = "";
-        checklistLabel.style.display =
-          scope.input.value === "selected" ? "" : "none";
-
-        checklistTitle.textContent = "Select categories";
+        scope.root.hidden = false;
+        checklistLabel.hidden = scope.input.value !== "selected";
+        checklistTitle.textContent = "Pick " + filter.title;
       }
     }
 
-    chartType.input.addEventListener("change", updateConfigurationOptions);
-    topic.input.addEventListener("change", updateCategoryFields);
+    topic.input.addEventListener("change", function () {
+      updateChartTypes();
+    });
+    chartType.input.addEventListener("change", function () {
+      updateTimelines();
+    });
     scope.input.addEventListener("change", updateCategoryFields);
 
-    [
-      title,
-      chartType,
-      topic,
-      timeline,
-      tab,
-      scope,
-      width,
-      color
-    ].forEach(function (field) {
-      form.appendChild(field.root);
-    });
+    form.appendChild(APP.ui.formSection("What to show", [areaField, topic, chartType, topicHint]));
+    form.appendChild(APP.ui.formSection("Time and categories", [timeline, scope, checklistLabel]));
+    form.appendChild(APP.ui.formSection("Where and how it looks", [title, tab, width, color]));
 
-    form.appendChild(checklistLabel);
-    updateConfigurationOptions(true);
+    paintAreas();
+    updateTopics(true);
 
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -756,7 +890,7 @@
 
       if (categoryScope === "selected" && !selectedIds.length) {
         APP.dom.toast(
-          "Select at least one category or choose All relevant categories.",
+          "Pick at least one, or choose All.",
           "danger"
         );
         return;
@@ -820,8 +954,9 @@
     form.appendChild(actions);
 
     APP.ui.modal(
-      existing ? "Edit dashboard visual" : "Create dashboard visual",
-      form
+      existing ? "Edit dashboard visual" : "Add a dashboard visual",
+      form,
+      { size: "sheet" }
     );
   };
 

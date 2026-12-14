@@ -1575,3 +1575,58 @@ body.tour-open{overflow:hidden}
   .category-sticky>.panel-heading .button{min-height:36px;padding:6px 12px;white-space:nowrap}
   .category-toolbar{gap:8px}
 }
+/* Minimized dashboard visuals and summary */
+.dashboard-grid{grid-auto-rows:auto}
+.visual-card.is-collapsed,.visual-card.is-collapsed.visual-height-tall{min-height:0;margin-bottom:0;align-self:start}
+.visual-card.is-collapsed>.panel-heading{margin:0;padding-bottom:0;border-bottom:0;cursor:pointer}
+.visual-card.is-collapsed>.panel-heading p{display:none}
+.visual-minimize{min-width:36px;font-size:1.15rem!important;line-height:1;color:var(--text)!important}
+.summary-head{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:-4px}
+.summary-head-text{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.summary-head-text strong{font-size:.95rem}
+.summary-head-text span{color:var(--muted);font-size:.84rem}
+.summary-toggle{min-height:30px;padding:4px 10px;font-size:.78rem}
+.summary-grid.is-collapsed{margin-bottom:14px;padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.summary-grid.is-collapsed .summary-head{margin:0}
+.summary-grid.is-collapsed>.summary-card{display:none}
+.dashboard-collapse-all{flex:0 0 auto!important}
+
+/* Savings transfers */
+.item-card-actions{display:flex;gap:2px;flex-shrink:0}
+.transfer-section{margin-top:18px;padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--surface-sunken)}
+.transfer-section-head h3{margin:0 0 8px;font-size:.95rem}
+.transfer-empty{margin:0;font-size:.84rem}
+.transfer-list{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.transfer-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.transfer-row:first-child{border-top:0}
+.transfer-main{display:grid;gap:2px;min-width:0}
+.transfer-route{display:flex;flex-wrap:wrap;gap:0 4px;font-size:.9rem}
+.transfer-arrow{color:var(--muted)}
+.transfer-main small{font-size:.76rem}
+.transfer-amount{font-weight:800;white-space:nowrap}
+.transfer-undo{min-height:30px;padding:4px 10px;font-size:.78rem}
+.transfer-swap-row{display:flex;justify-content:center;margin:-4px 0}
+.transfer-swap{min-height:30px;padding:4px 14px;font-size:.8rem}
+.transfer-amount-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.transfer-amount-row .field-hint{margin:0}
+.transfer-all{flex-shrink:0;min-height:30px;padding:4px 10px;font-size:.78rem}
+.savings-archived .item-card-grid{padding:14px}
+
+/* Savings saved vs. spent visual */
+.savings-inout{display:grid;gap:12px}
+.savings-inout-chart{position:relative;min-height:180px}
+.savings-inout-table td.money-income{color:var(--green)}
+
+/* Visual editor */
+.visual-area-chips{margin-top:6px;flex-wrap:wrap!important;overflow:visible!important}
+@media(max-width:720px){
+  .transfer-row{grid-template-columns:minmax(0,1fr) auto}
+  .transfer-undo{grid-column:1/-1;justify-self:start}
+  .summary-head{flex-wrap:nowrap}
+}
+
+@media(max-width:720px){
+  .savings-page>.panel-heading{flex-direction:column;align-items:stretch}
+  .savings-page>.panel-heading .button-row{display:flex;flex-wrap:nowrap;gap:8px}
+  .savings-page>.panel-heading .button-row .button{flex:1;white-space:nowrap}
+}

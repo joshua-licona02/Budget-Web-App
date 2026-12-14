@@ -350,7 +350,8 @@
     ["Savings & Goals", [
       "Add a fund for each thing you're saving toward, with an optional goal and target date.",
       "When you add a Savings transaction and pick a fund, the amount fills in with what's left of that fund's monthly goal.",
-      "Spending paid from savings comes out of its fund and isn't counted as normal spending."
+      "Spending paid from savings comes out of its fund and isn't counted as normal spending.",
+      "Use Transfer to move money from one fund to another before you spend it, so you can see where it came from. Undo a transfer from the list under your funds."
     ]],
     ["Debts", [
       "Add each loan or card with its balance, the date that balance was correct, the interest rate and the minimum payment.",
@@ -363,7 +364,8 @@
     ]],
     ["Dashboard and charts", [
       "The cards at the top summarize the month. Charts are grouped into tabs by topic.",
-      "Use + Add visual or Customize dashboard to choose and arrange charts. Long charts scroll inside their box."
+      "Use + Add visual or Customize dashboard to choose and arrange charts. Long charts scroll inside their box.",
+      "Tap − on a chart, or Minimize on the summary, to shrink it to one line. Minimize all does every chart on the tab."
     ]],
     ["Advisor", [
       "Ask questions about your budget in plain words. Choose where it runs: Ollama on a computer, or This device to run a small model in the browser (a one-time download).",

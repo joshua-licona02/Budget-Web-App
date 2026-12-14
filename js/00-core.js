@@ -61,6 +61,7 @@
       budgets: [],
       savingsGoals: [],
       debts: [],
+      transfers: [],
       salary: {
         annualGrossSalary: 0,
         payPeriodsPerYear: 26,

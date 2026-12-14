@@ -27,10 +27,10 @@ const BASE_KEY = "personalBudgetDashboard.cloudBase";
 // Older versions flagged offline edits with this instead of keeping a base.
 const DIRTY_KEY = "personalBudgetDashboard.cloudDirty";
 
-const SECTIONS = ["schemaVersion", "settings", "categories", "budgets", "savingsGoals", "debts", "salary", "accounts", "reconcile"];
+const SECTIONS = ["schemaVersion", "settings", "categories", "budgets", "savingsGoals", "debts", "salary", "accounts", "reconcile", "transfers"];
 
 // Settings that describe this device's view rather than the shared budget.
-const LOCAL_SETTINGS = ["selectedMonth", "activeView", "activeDashboardTab", "ollama", "theme"];
+const LOCAL_SETTINGS = ["selectedMonth", "activeView", "activeDashboardTab", "ollama", "theme", "collapsedVisuals", "summaryCollapsed"];
 
 // Firebase functions, loaded on demand in main().
 let GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect,

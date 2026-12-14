@@ -166,21 +166,29 @@
 
     // A temporary category can end on a date; the day after, it archives itself.
     var endDate = APP.ui.field(
-      "Ends on (optional)",
+      "Ends on",
       "endDate",
       "date",
       category.endDate || "",
       { full: true }
     );
     var endHint = APP.dom.el("p", "field-hint full",
-      "The day after this date, the category is archived automatically. Its transactions and history stay; it just leaves your category lists.");
+      "Starts as the end of this month. The day after, the category is archived automatically and leaves your lists; its transactions and history stay. Clear the date to keep it until you archive it yourself.");
 
     function updateEndDate() {
       endDate.root.style.display = temporary.checked ? "" : "none";
       endHint.style.display = temporary.checked ? "" : "none";
     }
 
-    temporary.addEventListener("change", updateEndDate);
+    // Ticking Temporary suggests ending with the current month.
+    temporary.addEventListener("change", function () {
+      if (temporary.checked && !endDate.input.value) {
+        var now = new Date();
+        endDate.input.value = APP.utils.isoDate(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+      }
+
+      updateEndDate();
+    });
     updateEndDate();
 
     function updateGroupField() {
@@ -422,8 +430,11 @@
   // Budget targets and dashboard filters that mention it are cleaned up with it.
   APP.pages.categories.usage = function (categoryId) {
     return {
+      // Transfers between savings funds count too: deleting a fund would break them.
       transactions: APP.state.transactions.filter(function (transaction) {
         return transaction.categoryId === categoryId;
+      }).length + (APP.state.transfers || []).filter(function (transfer) {
+        return transfer.fromId === categoryId || transfer.toId === categoryId;
       }).length,
       debts: APP.state.debts.filter(function (debt) {
         return debt.categoryId === categoryId;
