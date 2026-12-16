@@ -14,6 +14,15 @@ service cloud.firestore {
         ];
     }
 
+    // Home Screen widget summaries (HomeOps maintenance tasks, task names and due dates only).
+    // Anyone who knows a document's long random id can read that one document, but nobody can
+    // list or browse widgets/. Only household members can write.
+    match /widgets/{widgetId} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if isMember();
+    }
+
     match /households/{household} {
       allow read, write: if isMember();
 
