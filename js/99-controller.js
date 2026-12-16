@@ -4499,6 +4499,13 @@
     // Lets optional modules (cloud sync) start once the app is set up.
     APP.ready = true;
     window.dispatchEvent(new Event("app:ready"));
+
+    // Deep link: opening the app at "#add" (the Home Screen widget does this)
+    // goes straight to the Add transaction form. It only opens a blank form.
+    if (window.location.hash === "#add") {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      APP.pages.transactions.openModal();
+    }
   };
 
   window.addEventListener(
